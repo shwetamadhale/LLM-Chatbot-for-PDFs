@@ -2,7 +2,7 @@
 
 Upload a PDF and ask questions about it. Answers include the exact passages they came from.
 
-**Live demo:** (add link after deploying)
+**Live demo:** https://local-pdf-llm.streamlit.app/
 
 ## How it works
 PDF text -> overlapping chunks -> embeddings (fastembed) -> similarity search -> answer written by Llama on Groq.
