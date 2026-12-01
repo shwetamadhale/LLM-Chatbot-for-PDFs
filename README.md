@@ -1,60 +1,16 @@
-# Chatbot - Streamlit-based PDF Chatbot
+# Chat with your PDFs
 
-A chatbot application built using Streamlit that enables interaction with custom PDF documents by leveraging natural language processing and vector databases.
+Upload a PDF and ask questions about it. Answers include the exact passages they came from.
 
-## Table of Contents
-- [Background](#background)
-- [Features](#features)
-- [Technologies Used](#technologies-used)
-- [Installation](#installation)
-- [Usage](#usage)
-- [Project Structure](#project-structure)
-- [Contributing](#contributing)
+**Live demo:** (add link after deploying)
 
-## Background
-This chatbot application allows users to upload PDF documents and query their content using a conversational interface. It employs embeddings and vector stores to retrieve relevant information efficiently.
+## How it works
+PDF text -> overlapping chunks -> embeddings (fastembed) -> similarity search -> answer written by Llama on Groq.
 
-## Features
-- **PDF Upload**: Users can upload multiple PDFs for processing.
-- **Natural Language Processing**: Queries are processed using advanced language models.
-- **Vector Database Integration**: Efficient retrieval of information using FAISS.
-- **Chat History**: Maintains context-aware responses.
-- **Custom Styling**: Uses HTML and CSS for a structured chat interface.
+## Run locally
+1. python -m venv venv, then activate it
+2. python -m pip install -r requirements.txt
+3. Add GROQ_API_KEY=your_key to a .env file
+4. python -m streamlit run app.py
 
-## Technologies Used
-- **Python**: Core programming language
-- **Streamlit**: Web framework for UI development
-- **Natural Language Processing**:
-  - OpenAI API / HuggingFace
-  - Embeddings (HuggingFaceInstructEmbeddings, OpenAIEmbeddings)
-- **PDF Handling**:
-  - PyPDF2 for text extraction
-- **Vector Database**:
-  - FAISS for similarity search
-- **Web Development**:
-  - HTML/CSS for styling
-
-## Installation
-1. Clone the repository:
-   ```sh
-   git clone https://github.com/shwetamadhale/ChatbotApp.git
-   ```
-2. Navigate to the project directory:
-   ```sh
-   cd ChatbotApp
-   ```
-3. Install dependencies:
-   ```sh
-   pip install -r requirements.txt
-   ```
-4. Run the Streamlit application:
-   ```sh
-   streamlit run app.py
-   ```
-
-## Usage
-1. **Upload PDF files** via the sidebar.
-2. **Ask questions** based on the uploaded documents.
-3. **Receive AI-generated responses** with context from the documents.
-
-
+Built with Streamlit, fastembed, numpy and Groq.
