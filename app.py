@@ -1,5 +1,4 @@
 import os
-import html
 
 import numpy as np
 import streamlit as st
@@ -7,8 +6,6 @@ from dotenv import load_dotenv
 from pypdf import PdfReader
 from fastembed import TextEmbedding
 from groq import Groq
-
-from htmlTemplates import css, bot_template, user_template
 
 # Free LLM via Groq. The app tries these in order and uses the first that works.
 # Current list: https://console.groq.com/docs/models
@@ -18,6 +15,7 @@ MODELS = [
     "llama-3.1-8b-instant",
 ]
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"  # small, CPU-only, fits free hosting
+MAX_CHUNKS = 3000  # guard so huge uploads don't crash free hosting
 
 
 @st.cache_resource
@@ -72,7 +70,8 @@ def retrieve(index, question, k=4):
 
 def answer(index, question, history):
     client = Groq(api_key=get_api_key())
-    context = "\n\n---\n\n".join(retrieve(index, question))
+    sources = retrieve(index, question)
+    context = "\n\n---\n\n".join(sources)
     messages = [{
         "role": "system",
         "content": (
@@ -81,15 +80,17 @@ def answer(index, question, history):
             f"CONTEXT:\n{context}"
         ),
     }]
-    messages += history[-6:]  # short memory of the conversation
+    # short memory of the conversation (role + content only)
+    messages += [{"role": m["role"], "content": m["content"]} for m in history[-6:]]
     messages.append({"role": "user", "content": question})
+
     last_err = None
     for model in MODELS:
         try:
             resp = client.chat.completions.create(
                 model=model, messages=messages, temperature=0.3
             )
-            return resp.choices[0].message.content
+            return resp.choices[0].message.content, sources
         except Exception as e:  # model retired / no access -> try the next one
             last_err = e
             if "model" not in str(e).lower():
@@ -97,24 +98,24 @@ def answer(index, question, history):
     raise last_err
 
 
-def render_history():
-    for m in st.session_state.chat_history:
-        tpl = user_template if m["role"] == "user" else bot_template
-        st.write(
-            tpl.replace("{{MSG}}", html.escape(m["content"]).replace("\n", "<br>")),
-            unsafe_allow_html=True,
-        )
+def show_sources(sources):
+    if sources:
+        with st.expander("Passages used to answer"):
+            for i, s in enumerate(sources, 1):
+                st.caption(f"Passage {i}")
+                st.text(s)
 
 
 def main():
     load_dotenv()
-    st.set_page_config(page_title="Chatbot for Custom Data", page_icon=":robot_face:")
-    st.write(css, unsafe_allow_html=True)
+    st.set_page_config(page_title="Chat with your PDFs", page_icon="📄")
 
     st.session_state.setdefault("index", None)
     st.session_state.setdefault("chat_history", [])
 
-    st.header("Chatbot for Custom Data :robot_face:")
+    st.title("📄 Chat with your PDFs")
+    st.caption("Ask questions about your documents. Answers come with the "
+               "exact passages they were based on.")
 
     with st.sidebar:
         st.subheader("Your documents")
@@ -122,17 +123,47 @@ def main():
             st.text_input("Groq API key (free at console.groq.com)",
                           type="password", key="user_key")
         pdf_docs = st.file_uploader(
-            "Upload your PDFs here and click on 'Process'",
-            type="pdf", accept_multiple_files=True)
-        if st.button("Process") and pdf_docs:
-            with st.spinner("Processing"):
+            "Upload PDFs, then click Process", type="pdf",
+            accept_multiple_files=True)
+        if st.button("Process", type="primary") and pdf_docs:
+            with st.spinner("Reading and indexing your documents..."):
                 text = get_pdf_text(pdf_docs)
+                chunks = get_text_chunks(text)
                 if not text.strip():
                     st.error("No text found (scanned PDFs aren't supported).")
+                elif len(chunks) > MAX_CHUNKS:
+                    st.error("That's too large for this demo. Try a smaller PDF.")
                 else:
-                    st.session_state.index = build_index(get_text_chunks(text))
+                    st.session_state.index = build_index(chunks)
                     st.session_state.chat_history = []
-                    st.success("Ready, ask away!")
+                    st.success(f"Ready: indexed {len(chunks)} passages.")
+        if st.session_state.chat_history and st.button("Clear chat"):
+            st.session_state.chat_history = []
+            st.rerun()
+
+        with st.expander("How it works"):
+            st.markdown(
+                "1. The PDF text is split into overlapping chunks.\n"
+                "2. Each chunk is turned into an embedding (a vector of "
+                "meaning) with a small local model.\n"
+                "3. Your question is embedded and the closest chunks are found.\n"
+                "4. Those chunks are given to an LLM (Llama on Groq), which "
+                "writes the answer.\n\n"
+                "Built with Streamlit, fastembed, numpy and Groq."
+            )
+
+    # past messages
+    for m in st.session_state.chat_history:
+        with st.chat_message(m["role"]):
+            st.markdown(m["content"])
+            show_sources(m.get("sources"))
+
+    if not st.session_state.chat_history:
+        if st.session_state.index is None:
+            st.info("👈 Upload a PDF in the sidebar and click **Process** to start.")
+        else:
+            st.info("Your document is ready. Try: *What is this document about?* "
+                    "or *Summarise the main points.*")
 
     question = st.chat_input("Ask a question about your documents")
     if question:
@@ -141,17 +172,23 @@ def main():
         elif not get_api_key():
             st.warning("Add your Groq API key in the sidebar.")
         else:
-            try:
-                reply = answer(st.session_state.index, question,
-                               st.session_state.chat_history)
-                st.session_state.chat_history += [
-                    {"role": "user", "content": question},
-                    {"role": "assistant", "content": reply},
-                ]
-            except Exception as e:
-                st.error(f"LLM call failed: {e}")
-
-    render_history()
+            with st.chat_message("user"):
+                st.markdown(question)
+            with st.chat_message("assistant"):
+                try:
+                    with st.spinner("Thinking..."):
+                        reply, sources = answer(
+                            st.session_state.index, question,
+                            st.session_state.chat_history)
+                    st.markdown(reply)
+                    show_sources(sources)
+                    st.session_state.chat_history += [
+                        {"role": "user", "content": question},
+                        {"role": "assistant", "content": reply,
+                         "sources": sources},
+                    ]
+                except Exception as e:
+                    st.error(f"Something went wrong: {e}")
 
 
 if __name__ == "__main__":
