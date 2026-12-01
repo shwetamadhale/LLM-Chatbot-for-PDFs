@@ -1,104 +1,146 @@
+import os
+import html
+
+import numpy as np
 import streamlit as st
 from dotenv import load_dotenv
-from PyPDF2 import PdfReader
-from langchain.text_splitter import CharacterTextSplitter
-from langchain.embeddings import OpenAIEmbeddings, HuggingFaceInstructEmbeddings
-from langchain.vectorstores import FAISS
-from langchain.chat_models import ChatOpenAI
-from langchain.memory import ConversationBufferMemory
-from langchain.chains import ConversationalRetrievalChain
+from pypdf import PdfReader
+from fastembed import TextEmbedding
+from groq import Groq
+
 from htmlTemplates import css, bot_template, user_template
-from langchain.llms import HuggingFaceHub
+
+# Free LLM via Groq. If this model name is retired, pick a current one
+# from https://console.groq.com/docs/models and change it here.
+MODEL = "llama-3.1-8b-instant"
+EMBED_MODEL = "BAAI/bge-small-en-v1.5"  # small, CPU-only, fits free hosting
+
+
+@st.cache_resource
+def get_embedder():
+    return TextEmbedding(EMBED_MODEL)
+
+
+def get_api_key():
+    # 1) Streamlit secrets (deployed), 2) env / .env (local), 3) sidebar input
+    try:
+        if "GROQ_API_KEY" in st.secrets:
+            return st.secrets["GROQ_API_KEY"]
+    except Exception:
+        pass
+    return os.getenv("GROQ_API_KEY") or st.session_state.get("user_key")
+
 
 def get_pdf_text(pdf_docs):
     text = ""
     for pdf in pdf_docs:
-        pdf_reader = PdfReader(pdf)
-        for page in pdf_reader.pages:
-            text += page.extract_text()
+        reader = PdfReader(pdf)
+        for page in reader.pages:
+            text += (page.extract_text() or "") + "\n"
     return text
 
 
-def get_text_chunks(text):
-    text_splitter = CharacterTextSplitter(
-        separator="\n",
-        chunk_size=1000,
-        chunk_overlap=200,
-        length_function=len
-    )
-    chunks = text_splitter.split_text(text)
+def get_text_chunks(text, size=1000, overlap=200):
+    chunks, start = [], 0
+    while start < len(text):
+        chunk = text[start:start + size].strip()
+        if chunk:
+            chunks.append(chunk)
+        start += size - overlap
     return chunks
 
 
-def get_vectorstore(text_chunks):
-    # embeddings = OpenAIEmbeddings()
-    embeddings = HuggingFaceInstructEmbeddings(model_name="hkunlp/instructor-xl")
-    vectorstore = FAISS.from_texts(texts=text_chunks, embedding=embeddings)
-    return vectorstore
+def embed(texts):
+    vecs = np.array(list(get_embedder().embed(texts)), dtype="float32")
+    return vecs / np.linalg.norm(vecs, axis=1, keepdims=True)
 
 
-def get_conversation_chain(vectorstore):
-    # llm = ChatOpenAI()
-    llm = HuggingFaceHub(repo_id="google/flan-t5-xxl", model_kwargs={"temperature":0.5, "max_length":512})
+def build_index(chunks):
+    return {"chunks": chunks, "vectors": embed(chunks)}
 
-    memory = ConversationBufferMemory(
-        memory_key='chat_history', return_messages=True)
-    conversation_chain = ConversationalRetrievalChain.from_llm(
-        llm=llm,
-        retriever=vectorstore.as_retriever(),
-        memory=memory
+
+def retrieve(index, question, k=4):
+    q = embed([question])[0]
+    scores = index["vectors"] @ q
+    top = np.argsort(scores)[::-1][:k]
+    return [index["chunks"][i] for i in top]
+
+
+def answer(index, question, history):
+    client = Groq(api_key=get_api_key())
+    context = "\n\n---\n\n".join(retrieve(index, question))
+    messages = [{
+        "role": "system",
+        "content": (
+            "You answer questions about the user's uploaded documents. "
+            "Use only the context below. If the answer isn't there, say so.\n\n"
+            f"CONTEXT:\n{context}"
+        ),
+    }]
+    messages += history[-6:]  # short memory of the conversation
+    messages.append({"role": "user", "content": question})
+    resp = client.chat.completions.create(
+        model=MODEL, messages=messages, temperature=0.3
     )
-    return conversation_chain
+    return resp.choices[0].message.content
 
 
-def handle_userinput(user_question):
-    response = st.session_state.conversation({'question': user_question})
-    st.session_state.chat_history = response['chat_history']
-
-    for i, message in enumerate(st.session_state.chat_history):
-        if i % 2 == 0:
-            st.write(user_template.replace(
-                "{{MSG}}", message.content), unsafe_allow_html=True)
-        else:
-            st.write(bot_template.replace(
-                "{{MSG}}", message.content), unsafe_allow_html=True)
+def render_history():
+    for m in st.session_state.chat_history:
+        tpl = user_template if m["role"] == "user" else bot_template
+        st.write(
+            tpl.replace("{{MSG}}", html.escape(m["content"]).replace("\n", "<br>")),
+            unsafe_allow_html=True,
+        )
 
 
 def main():
     load_dotenv()
-    st.set_page_config(page_title="Chatbot for Custom Data",
-                       page_icon=":robot_face:")
+    st.set_page_config(page_title="Chatbot for Custom Data", page_icon=":robot_face:")
     st.write(css, unsafe_allow_html=True)
 
-    if "conversation" not in st.session_state:
-        st.session_state.conversation = None
-    if "chat_history" not in st.session_state:
-        st.session_state.chat_history = None
+    st.session_state.setdefault("index", None)
+    st.session_state.setdefault("chat_history", [])
 
     st.header("Chatbot for Custom Data :robot_face:")
-    user_question = st.text_input("Ask a question about your documents:")
-    if user_question:
-        handle_userinput(user_question)
 
     with st.sidebar:
         st.subheader("Your documents")
+        if not get_api_key():
+            st.text_input("Groq API key (free at console.groq.com)",
+                          type="password", key="user_key")
         pdf_docs = st.file_uploader(
-            "Upload your PDFs here and click on 'Process'", accept_multiple_files=True)
-        if st.button("Process"):
+            "Upload your PDFs here and click on 'Process'",
+            type="pdf", accept_multiple_files=True)
+        if st.button("Process") and pdf_docs:
             with st.spinner("Processing"):
-                # get pdf text
-                raw_text = get_pdf_text(pdf_docs)
+                text = get_pdf_text(pdf_docs)
+                if not text.strip():
+                    st.error("No text found (scanned PDFs aren't supported).")
+                else:
+                    st.session_state.index = build_index(get_text_chunks(text))
+                    st.session_state.chat_history = []
+                    st.success("Ready, ask away!")
 
-                # get the text chunks
-                text_chunks = get_text_chunks(raw_text)
+    question = st.chat_input("Ask a question about your documents")
+    if question:
+        if st.session_state.index is None:
+            st.warning("Upload and process a PDF first.")
+        elif not get_api_key():
+            st.warning("Add your Groq API key in the sidebar.")
+        else:
+            try:
+                reply = answer(st.session_state.index, question,
+                               st.session_state.chat_history)
+                st.session_state.chat_history += [
+                    {"role": "user", "content": question},
+                    {"role": "assistant", "content": reply},
+                ]
+            except Exception as e:
+                st.error(f"LLM call failed: {e}")
 
-                # create vector store
-                vectorstore = get_vectorstore(text_chunks)
-
-                # create conversation chain
-                st.session_state.conversation = get_conversation_chain(
-                    vectorstore)
+    render_history()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
