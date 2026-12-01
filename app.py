@@ -10,9 +10,13 @@ from groq import Groq
 
 from htmlTemplates import css, bot_template, user_template
 
-# Free LLM via Groq. If this model name is retired, pick a current one
-# from https://console.groq.com/docs/models and change it here.
-MODEL = "llama-3.1-8b-instant"
+# Free LLM via Groq. The app tries these in order and uses the first that works.
+# Current list: https://console.groq.com/docs/models
+MODELS = [
+    "llama-3.3-70b-versatile",
+    "openai/gpt-oss-20b",
+    "llama-3.1-8b-instant",
+]
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"  # small, CPU-only, fits free hosting
 
 
@@ -79,10 +83,18 @@ def answer(index, question, history):
     }]
     messages += history[-6:]  # short memory of the conversation
     messages.append({"role": "user", "content": question})
-    resp = client.chat.completions.create(
-        model=MODEL, messages=messages, temperature=0.3
-    )
-    return resp.choices[0].message.content
+    last_err = None
+    for model in MODELS:
+        try:
+            resp = client.chat.completions.create(
+                model=model, messages=messages, temperature=0.3
+            )
+            return resp.choices[0].message.content
+        except Exception as e:  # model retired / no access -> try the next one
+            last_err = e
+            if "model" not in str(e).lower():
+                raise
+    raise last_err
 
 
 def render_history():
