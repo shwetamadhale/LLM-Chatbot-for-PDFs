@@ -2,7 +2,7 @@
 
 Upload a PDF and ask questions about it in plain language. Answers are written by an LLM from the most relevant passages of your document (Retrieval-Augmented Generation), and every answer shows the exact passages it used.
 
-**Live demo:** _add your .streamlit.app link here after deploying_
+**Live demo:** https://llm-chatbot-for-pdfs.streamlit.app/
 
 > Free hosting puts idle apps to sleep. If you see a "get this app back up" button, click it and wait about 30 seconds. Please don't upload sensitive documents: the text is sent to a third-party API (Groq) to generate answers.
 
@@ -40,9 +40,6 @@ If the folder path contains a space, use `python -m pip` and `python -m streamli
 ## Tech
 Streamlit, LangChain, FAISS, fastembed, pypdf, Groq (Llama models), deployed on Streamlit Community Cloud.
 
-## Notes
-- `PROJECT_NOTES.md`: how the project works, parameters, deployment and troubleshooting.
-- `LANGCHAIN_VERSION_NOTES.md`: the LangChain / FAISS / Instructor version, comparison with the original, and interview preparation.
 
 ## Known limitations
 Scanned (image-only) PDFs are not supported (no OCR). Tables may extract poorly. Nothing is stored: refreshing the page clears the processed document. The free Groq key is shared, so heavy use may hit rate limits.
