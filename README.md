@@ -14,3 +14,13 @@ PDF text -> overlapping chunks -> embeddings (fastembed) -> similarity search ->
 4. python -m streamlit run app.py
 
 Built with Streamlit, fastembed, numpy and Groq.
+
+
+## Versions
+- app_langchain.py: LangChain + FAISS (live demo)
+- app.py: minimal version with no framework (also holds shared UI code)
+- legacy/: original 2023 build (LangChain, FAISS, Instructor-xl)
+
+The deployed demo uses a small embedding model instead of Instructor-xl (about 5 GB) so it fits free hosting.
+
+
